@@ -1,4 +1,4 @@
-<h1 align="center">Data Pilot AI</h1>
+<p align="center"><img src="screenshots/00-banner.png" alt="Data Pilot AI: Data pipelines that show their work." width="100%"></p>
 
 <p align="center">
 <img alt="Python" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
