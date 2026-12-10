@@ -1,154 +1,109 @@
-<p align="center"><img src="screenshots/00-banner.png" alt="Data Pilot AI: Data pipelines that show their work." width="100%"></p>
+# Data Pilot AI
 
-<p align="center">
-<img alt="Python" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
-<img alt="Snowflake" src="https://img.shields.io/badge/Snowflake-29B5E8?logo=snowflake&logoColor=white">
-<img alt="dbt Core" src="https://img.shields.io/badge/dbt%20Core-1.11-FF694B?logo=dbt&logoColor=white">
-<img alt="FastAPI" src="https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white">
-<img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white">
-<img alt="sqlglot" src="https://img.shields.io/badge/sqlglot-SQL%20parsing-555555">
-<img alt="Docker" src="https://img.shields.io/badge/Docker-2496ED?logo=docker&logoColor=white">
-<img alt="GitHub Actions" src="https://img.shields.io/badge/CI-GitHub%20Actions-2088FF?logo=githubactions&logoColor=white">
-</p>
+Builds, tests and repairs a dbt pipeline under policy controls, then verifies the result against run evidence.
 
-<p align="center"><b>A controlled workflow that builds, tests and repairs dbt pipelines, with stored evidence for every step.</b></p>
-
-> [!NOTE]
-> This is the **showcase** of Data Pilot AI: what it does and how it is built. For a code walkthrough in an interview or technical review, reach out on LinkedIn.
-
----
+![Original showcase banner](screenshots/00-banner.png)
 
 ## What it is
 
-Data teams spend hours on repetitive work and on fixing broken pipelines: finding the right tables, writing models and tests, then tracing a renamed column through a failed build. I built Data Pilot AI to run that loop on top of tools companies already use, Snowflake and dbt, and to keep evidence for every step.
+Data Pilot AI takes a customer-revenue request, maps the warehouse, builds and tests dbt models, and repairs a renamed source column. A separate read-only verifier checks the run evidence and gives a PASS or FAIL verdict.
 
-For one fixed customer-revenue request, it maps 10 source tables, builds and tests the dbt models, detects a schema break, repairs it once and hands back an evidence pack with a PASS or FAIL verdict. It is a controlled workflow on purpose, not a free-roaming agent. Every tool call to Snowflake or dbt passes a policy check, and code, not a model, decides PASS or FAIL.
+## The problem
 
-| | What to look at |
+Even with Snowflake and dbt in place, data engineers still find source tables, build models, write tests and diagnose broken pipelines. Data Pilot runs those steps under policy controls and keeps evidence for review.
+
+## Key features
+
+| Feature | What it does |
 | --- | --- |
-| 🛡️ **Governance** | One gateway for every Snowflake and dbt call, a deny-by-default policy engine with 19 deny rules, and a stored decision for each step |
-| 🔧 **Bounded repair** | One allowed fix type, hard limits in code, and a syntax-tree diff that blocks anything broader |
-| ✅ **Verification** | An independent, read-only verifier with 22 checks. No model grades its own work |
-| 🧪 **Testing** | 648 automated tests in CI, 48 evaluation scenarios (47 passed), and a correctness check that caught a real double-counting bug |
+| Pinned warehouse metadata | Maps available assets and records a read-only schema snapshot for the run. |
+| Governed execution | Checks typed inputs and policy before every gateway dispatch and stores the decision. |
+| Data quality checks | Checks uniqueness, money totals and reconciliation alongside dbt tests. |
+| Bounded repair | Applies one allowed column-reference fix. A syntax-tree comparison constrains the change and prevents it from weakening tests. |
+| Independent verdict | Read-only verification checks required evidence and its digests before returning PASS or FAIL. |
+| Operator interfaces | Provides a Typer CLI, a signed-in browser console for the fixed scenario and FastAPI session and workflow endpoints. |
+
+## Results / highlights
+
+- **21 data models generated** in the recorded offline customer-revenue benchmark.
+- **36 policy-checked tool actions, 0 human interventions and 100% evidence completeness** in that benchmark.
+- **23 dbt tests and 25 quality checks.** The workflow detected the planted column rename, applied the allowed repair and reran validation.
+- **Two runs matched** after normalizing run IDs and timings.
+- **648 automated tests passed** in the recorded repository baseline. Live Snowflake tests require credentials.
+
+## How it works
+
+### From a request to verified data
+
+1. **Snapshot.** Pin a read-only snapshot of the warehouse schema and available assets.
+2. **Build.** Generate and run the dbt models in a development sandbox.
+3. **Validate.** Run dbt tests, data quality checks and totals reconciliation.
+4. **Repair.** Detect the renamed column, apply the allowed fix and re-test.
+5. **Verify and report.** The read-only verifier returns PASS or FAIL with an evidence bundle.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  R(["Request<br/>CLI or API"])
-  subgraph CP["Control plane"]
-    SV["Supervisor<br/>state machine"] -->|each step| PE{"Policy check<br/>19 deny rules"}
-    PE -->|allowed| GW["Governed gateway<br/>the only door"]
-    SV -->|pins| TW["Digital twin<br/>pinned snapshot"]
-    GW --> QT["dbt tests and<br/>quality checks"]
-    QT -->|break| RP["Bounded repair<br/>one allowed fix"]
-    RP -->|re-check| PE
-    QT -->|evidence| VF["Verifier<br/>independent, read-only"]
+  subgraph group0["Control plane"]
+    supervisor["Supervisor<br/>Runs the steps<br/>State machine"]
+    policy{"Policy check<br/>Every gateway dispatch"}
+    gateway["Safe gateway<br/>The only door<br/>Governed tools"]
+    twin[("Digital twin<br/>Pinned snapshot<br/>of warehouse metadata")]
+    repair["Safe repair<br/>One allowed fix"]
+    tests["Tests and quality<br/>dbt tests, checks"]
+    control[("Control record<br/>PostgreSQL")]
+    verifier{"Verifier<br/>Independent,<br/>read-only"}
   end
-  R --> SV
-  GW -->|run| SF[("Snowflake")]
-  GW -->|build| DBT["dbt Core"]
-  TW --> PG[("PostgreSQL<br/>control record")]
-  VF --> EV(["Evidence pack<br/>PASS or FAIL"])
+  subgraph group1["Warehouse and dbt"]
+    snowflake["Snowflake<br/>Read raw, write dev<br/>Warehouse"]
+    dbt["dbt<br/>Builds models<br/>dbt Core"]
+  end
+  request["Request<br/>Business ask<br/>CLI or API"]
+  evidence[("Evidence pack<br/>PASS or FAIL")]
+
+  request --> supervisor
+  supervisor -->|"each step"| policy
+  policy -->|"allowed"| gateway
+  gateway -->|"run"| snowflake
+  gateway -->|"build"| dbt
+  supervisor -->|"pins"| twin
+  twin -->|"stored"| control
+  gateway -->|"test"| tests
+  tests -->|"break"| repair
+  repair -->|"re-check"| policy
+  tests -->|"evidence"| verifier
+  verifier -->|"verdict"| evidence
 ```
 
-- **A state machine, not a tool loop.** The supervisor walks 20 workflow states with a table of legal transitions. It advances only from stored, typed outcomes.
-- **One door to the outside.** Every call to Snowflake or dbt goes through the governed gateway. The gateway asks the policy engine first, records the intent before it runs anything, and reconciles an unclear result before any retry.
-- **A pinned view of the warehouse.** Before anything is built, the workflow pins a snapshot of the warehouse metadata in PostgreSQL. Later steps refer to that snapshot, so a schema change is detected against a known state.
-- **A verifier that cannot change anything.** The verdict comes from a pure function over the evidence pack. A CI rule forbids it from importing any code that can execute or write.
-- **Recorded design, checked by code.** The model-design step replays a recorded design that code validates, so every run is reproducible.
+- **Supervisor and control record.** The supervisor runs the workflow as a state machine. It pins a snapshot of warehouse metadata and stores it in PostgreSQL.
+- **Policy and gateway.** The gateway checks and records policy decisions before dispatching Snowflake and dbt operations, then passes results to the testing and quality stage.
+- **Repair and verification.** A detected break can trigger the bounded repair, which returns through policy checks. The independent verifier reads the evidence and reports PASS or FAIL.
 
-More detail: [docs/architecture.md](docs/architecture.md)
+## Security and human control
+
+- Execution is limited to development. Production and staging actions are disabled. Snowflake uses separate read-only and development-write roles, and the write role is limited to run-scoped development objects.
+- The gateway records a policy decision for each operation. A separate sqlglot classifier checks for a single read-only query and fails closed when parsing or classification is uncertain.
+- The verifier has read-only access. Missing evidence or a digest mismatch fails the run. The verifier cannot dispatch tools or write workflow state.
 
 ## Tech stack
 
-| Layer | Technology |
+| Layer | Technologies |
 | --- | --- |
-| Interface | Typer CLI, FastAPI |
-| Backend | Python 3.12, uv, SQLAlchemy, Alembic, sqlglot |
-| Data | Snowflake, dbt Core 1.11, DuckDB (offline runs), PostgreSQL 16 (control record) |
-| Approach | Controlled workflow, model design validated by code, no AI self-grading |
-| Deploy and quality | Docker, GitHub Actions, mypy strict, ruff, gitleaks |
+| Core | Python 3.12, FastAPI, Typer CLI, Pydantic |
+| Data | Snowflake, dbt Core 1.11, DuckDB, PostgreSQL 16, SQLAlchemy 2, Alembic, sqlglot |
+| Model gateway | Recorded output replay |
+| Quality | pytest, Hypothesis, mypy strict, Ruff, import-linter, gitleaks |
+| Delivery | uv, Docker / Compose, GitHub Actions, Railway demo |
 
-## How a run works
+## Status / honest scope
 
-```mermaid
-flowchart LR
-  A["Request<br/>fixed customer-revenue ask"] --> B["Map the data<br/>twin of 10 tables"]
-  B --> C["Build<br/>dbt models from a validated design"]
-  C --> D["Test<br/>25 dbt tests, 33 quality checks"]
-  D --> E["Detect and repair<br/>one safe fix"]
-  E --> F(["Verify<br/>PASS or FAIL, with evidence"])
-```
+The full run covers one synthetic customer-revenue scenario using a fixed offline workflow and replayed model output. The benchmark exercises the bounded repair for a renamed source column.
 
-The benchmark renames a source column on purpose and watches what the workflow does:
+## About
 
-1. **Detect.** The build fails with a schema mismatch.
-2. **Diagnose.** The failure is compared with the pinned snapshot.
-3. **Propose.** Only one fix type is allowed: a renamed column, in one file.
-4. **Validate.** Before and after are compared as syntax trees.
-5. **Apply once.** A second repair is not allowed.
-6. **Re-run.** Tests, reconciliation, then the verifier.
+A personal project designed, built and run end to end by [Sofien Fejji](https://sofienfejji.com).
 
-## Safety and governance
+## Source code available on request
 
-**Policy engine**
-
-- The default answer is no. Each decision is allow, require approval or deny, and it is stored with its reason.
-- 19 deny rules and 23 reason codes.
-- Per benchmark run there are 36 governed steps, each with a stored policy decision: 28 calls to Snowflake and dbt and 8 internal steps.
-- A sqlglot SQL classifier rejects 15 adversarial statements in tests (multi-statement, `USE ROLE`, `COPY INTO` and others). It is not wired into the gateway yet.
-
-**Repair with hard limits**
-
-- Per run: 1 applied repair, 2 proposals, 1 re-validation, no recursive repair. The limits are fixed in code.
-- The validator diffs the syntax trees and has 25 block reasons, so a fix cannot weaken a test or touch anything else.
-
-**Least privilege on Snowflake**
-
-- Two roles do the work. One can only read. The other can only create objects in the dev area for the current run. Nothing outside the dev area is enabled. Both sign in with a key pair.
-- I checked the grants on a live Snowflake account: the read role holds no write grants, and the write role was denied a read of raw data.
-
-**Evidence**
-
-- The evidence pack has 29 required sections, each with a content digest. A missing or mismatched section fails the verdict.
-- The verifier runs 22 checks, all decided by code. It checks the evidence, not every number in the data, which is why the correctness check below exists.
-
-## Testing and CI
-
-| Gate | What it enforces |
-| --- | --- |
-| **Lint and types** | ruff, ruff format, mypy strict, and 13 import rules (module boundaries) |
-| **Secret scan** | gitleaks on every change |
-| **Tests and migrations** | Alembic upgrade and drift check, then the full pytest suite against PostgreSQL |
-| **Docker** | The image builds and a Docker Compose smoke test runs |
-
-- **648 automated tests passing in CI.** Eight more need a live Snowflake account and are skipped in CI.
-- **48 evaluation scenarios, most of them adversarial; 47 passed.** Tampering, provenance, repeat-repair and failure-injection cases, plus the normal path. The 48th needs a live warehouse and is listed as not tested.
-- **Repeatability.** The benchmark runs twice, and both runs must match once run ids and timings are normalised.
-- **A correctness check that caught a real bug.** Passing tests do not prove the numbers are right. An independent check recomputes revenue from the source files of the synthetic estate. It caught a join on plan versions that fanned out after every test had passed: the mart showed 98.8 million invoiced where the source held 50.2 million. I fixed the join.
-- **Synthetic test estate.** A seeded generator builds up to 7.08 million rows with planted data problems.
-
-## Live Snowflake
-
-Most of the loop is proven offline with a fake Snowflake and DuckDB-backed dbt. I also ran mapping, build, tests and the access checks on a live Snowflake account.
-
-Profiling the 10-table estate took 385 s at first. I cut it to 62 s, about 6x faster, with one reused read-only session instead of 129 connections, one pass fewer and batched queries (measured 22 Sep 2026).
-
-## Limits and what's next
-
-- **One scenario.** One locked customer-revenue request and one allowed repair type. This is a deliberately narrow slice, not a general data engineering agent.
-- **Offline repair loop.** The schema break, the repair and the verifier run offline only. The live Snowflake run covers mapping, build, tests and access checks.
-- **No live model.** The model-design step replays a recorded design that code validates. Connecting a live model provider is designed but not built.
-- **Snowflake and dbt only.** Other warehouses and orchestrators are not implemented. Production and staging targets are disabled.
-- **Evidence integrity** is enforced by the application and its database, not by cryptographic signatures.
-- **No public live demo** at the moment.
-- Next: grain-integrity gates and a request-scope gate, from my December audit.
-
-## Read more
-
-- [Architecture](docs/architecture.md)
-
----
-
-<sub>© 2026 Sofien Fejji. All rights reserved. See <a href="LICENSE">LICENSE</a>.</sub>
+Contact Sofien Fejji to request access.
